@@ -3,7 +3,7 @@ Welcome to the Watchdog wiki. Watchdog monitors OneBusAway servers and their GTF
 ## Contributing
 
 - [Watchdog Issue Assignment Guidelines](Watchdog-Issue-Assignment-Guidelines): how to ask for an issue, and how many you can take at a time.
-- [Watchdog Investigation History: What We're Building and How to Contribute](Watchdog-Investigation-History:-What-We're-Building-and-How-to-Contribute): the investigation history work, how its issues are organised, and where to start.
+- [Watchdog Investigation History: What We're Building and How to Contribute](https://github.com/OneBusAway/watchdog/wiki/Watchdog-Investigation-History:-What-We're-Building-and-How-to-Contribute): the investigation history work, how its issues are organised, and where to start.
 
 ## Design records
 
