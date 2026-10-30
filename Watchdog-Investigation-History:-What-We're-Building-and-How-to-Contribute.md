@@ -33,6 +33,32 @@ The design is in the [investigation API design](https://github.com/OneBusAway/wa
 
 Issues that only collect sub-issues have the `umbrella` label. The easier endpoints have the `good first issue` label.
 
+## Finding your way around the Issues tab
+
+The Issues tab lists every issue on its own, including all 41 endpoint issues, so the structure above is easy to lose there. A few things help:
+
+1. **Start from the pinned issues.** The two epics, [#194](https://github.com/OneBusAway/watchdog/issues/194) and [#195](https://github.com/OneBusAway/watchdog/issues/195), are pinned at the top of the Issues tab. Each one lists its sub-issues and shows how many are done.
+2. **Follow the umbrella issues.** Issues with the `umbrella` label only collect related sub-issues; they're not implemented themselves. Open one to see its parts:
+
+| Issue | What it represents |
+|---|---|
+| [#156](https://github.com/OneBusAway/watchdog/issues/156) | The design: why Watchdog keeps investigation history and how. Its sub-issues are the two epics. |
+| [#194](https://github.com/OneBusAway/watchdog/issues/194) | Epic: the read-only investigation API. Holds the foundation issues and the nine endpoint groups. |
+| [#195](https://github.com/OneBusAway/watchdog/issues/195) | Epic: recording the history in PostgreSQL. Holds one issue per kind of data. |
+| [#206](https://github.com/OneBusAway/watchdog/issues/206) | Endpoint group: entry point, servers, agencies and feeds (E01–E07) |
+| [#207](https://github.com/OneBusAway/watchdog/issues/207) | Endpoint group: reported stops and trips (E08–E13) |
+| [#208](https://github.com/OneBusAway/watchdog/issues/208) | Endpoint group: unmatched-stop episodes (E14–E16) |
+| [#209](https://github.com/OneBusAway/watchdog/issues/209) | Endpoint group: unmatched-trip episodes and OBA responses (E17–E20) |
+| [#210](https://github.com/OneBusAway/watchdog/issues/210) | Endpoint group: vehicles (E21–E23) |
+| [#211](https://github.com/OneBusAway/watchdog/issues/211) | Endpoint group: vehicle anomaly episodes and evidence (E24–E29) |
+| [#212](https://github.com/OneBusAway/watchdog/issues/212) | Endpoint group: anomaly types and rule versions (E30–E33) |
+| [#213](https://github.com/OneBusAway/watchdog/issues/213) | Endpoint group: static GTFS versions and sources (E34–E37) |
+| [#214](https://github.com/OneBusAway/watchdog/issues/214) | Endpoint group: clusters and episode counts (E38–E41) |
+
+3. **Use these filters** to jump straight to the right list:
+   - [All umbrella issues](https://github.com/OneBusAway/watchdog/issues?q=is%3Aopen%20label%3Aumbrella): the epics and groups, without the individual endpoints.
+   - [Good first issues in this work](https://github.com/OneBusAway/watchdog/issues?q=is%3Aopen%20label%3A%22good%20first%20issue%22%20%22Investigation%20API%22%20in%3Atitle): the easier endpoint issues, a good place to start if you're new to Watchdog.
+
 ## How to pick up an issue
 
 1. Pick an endpoint or recording issue. If you're new to Watchdog, start with one labelled `good first issue`.
