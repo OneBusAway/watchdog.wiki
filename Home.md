@@ -7,7 +7,7 @@ Welcome to the Watchdog wiki. Watchdog monitors OneBusAway servers and their GTF
 
 ## Design records
 
-- [DR: Operational Dashboard Structure for Watchdog Metrics](DR:-Operational-Dashboard-Structure-for-Watchdog-Metrics): how the Grafana dashboard is structured and why metrics are grouped the way they are.
+- [ADR 0001: Durable Historical Investigation Storage](https://github.com/OneBusAway/watchdog/blob/feat/investigation-db/docs/adr/0001-durable-historical-investigation-storage.md): why Watchdog keeps investigation history in PostgreSQL instead of Prometheus, what it stores, and the decisions behind it. (Linked from the PR branch until [#192](https://github.com/OneBusAway/watchdog/pull/192) is merged.)
 
 ## Elsewhere
 
