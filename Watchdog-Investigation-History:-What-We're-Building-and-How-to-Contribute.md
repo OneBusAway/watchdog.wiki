@@ -166,6 +166,8 @@ Two views that summarise instead of listing: unmatched stops grouped by station 
 
 These issues make Watchdog save the history the API serves. Start with the identities and static versions, because everything else points at them.
 
+All of them follow one rule: Watchdog keeps the open episodes in memory and compares every poll with them, so a poll where nothing opens or closes doesn't touch the database. The one exception is an open unmatched episode's last reported time, which is saved at most every 10 minutes, and also when the episode closes, when its server is removed and on clean shutdown. The reasons are in [D31](https://github.com/OneBusAway/watchdog/blob/feat/investigation-db/docs/investigation-api.md#6-implementation-decisions).
+
 | Issue | What it records or adds |
 |---|---|
 | [#199](https://github.com/OneBusAway/watchdog/issues/199) | Identities: servers, agencies, feed URLs, vehicles, static sources, reported stops and trips |
