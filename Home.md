@@ -4,7 +4,7 @@ Welcome to the Watchdog wiki. Watchdog monitors OneBusAway servers and their GTF
 
 - [Watchdog Issue Assignment Guidelines](Watchdog-Issue-Assignment-Guidelines): how to ask for an issue, and how many you can take at a time.
 - [Watchdog Investigation History: What We're Building and How to Contribute](https://github.com/OneBusAway/watchdog/wiki/Watchdog-Investigation-History:-What-We're-Building-and-How-to-Contribute): the investigation history work, how its issues are organised, and where to start.
-- [Implementing Investigation API Endpoints: Understanding and Using the Shared Foundation](Implementing-Investigation-API-Endpoints:-Understanding-and-Using-the-Shared-Foundation): the shared code every Investigation API endpoint is built on, why it exists, and how to use it.
+- [Investigation API: Understanding the Shared Foundation Before Implementing Endpoints](Investigation-API:-Understanding-the-Shared-Foundation-Before-Implementing-Endpoints): the shared code every Investigation API endpoint is built on, why it exists, and how to use it.
 
 ## Design records
 

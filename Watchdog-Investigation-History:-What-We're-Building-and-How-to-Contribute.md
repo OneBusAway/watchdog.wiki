@@ -38,7 +38,7 @@ Issues that only collect sub-issues have the `umbrella` label. The easier endpoi
 1. Pick an endpoint or recording issue. If you're new to Watchdog, start with one labelled `good first issue`.
 2. Check its **Dependencies** section. Most endpoints need the foundation issues ([#196](https://github.com/OneBusAway/watchdog/issues/196) and [#197](https://github.com/OneBusAway/watchdog/issues/197)) merged first.
 3. Ask to be assigned, following the [issue assignment guidelines](Watchdog-Issue-Assignment-Guidelines).
-4. For an endpoint issue, read [Implementing Investigation API Endpoints: Understanding and Using the Shared Foundation](Implementing-Investigation-API-Endpoints:-Understanding-and-Using-the-Shared-Foundation) before you start. It explains the shared code every endpoint is built on and how to use it.
+4. For an endpoint issue, read [Investigation API: Understanding the Shared Foundation Before Implementing Endpoints](Investigation-API:-Understanding-the-Shared-Foundation-Before-Implementing-Endpoints) before you start. It explains the shared code every endpoint is built on and how to use it.
 5. Implement it as specified. If something in the spec looks wrong or unclear, comment on the issue before changing it.
 
 ## Order of work
