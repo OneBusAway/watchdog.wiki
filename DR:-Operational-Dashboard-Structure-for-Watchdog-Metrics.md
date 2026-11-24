@@ -1,5 +1,7 @@
 # Context
 
+> **Metric names updated on 24 November 2026.** Several metrics were renamed or replaced after this record was written, and the panels below use the current names: `oba_agencies_in_static_gtfs`, `oba_agencies_in_coverage_endpoint`, `oba_agencies_match` and `oba_agencies_with_coverage_count` became `oba_tracked_agencies_count` and `oba_tracked_agencies_info`; `oba_realtime_records_total` became `oba_realtime_records_count`; `oba_unmatched_stop_location` became `oba_unmatched_stop_info`. The [metrics guide](https://github.com/OneBusAway/watchdog/blob/main/docs/METRICS.md) lists every current metric.
+
 Watchdog exposes metrics related to:
 
 * API availability
@@ -135,13 +137,14 @@ Question answered:
 
 Metrics:
 
-* `oba_agencies_in_static_gtfs`
-* `oba_agencies_in_coverage_endpoint`
-* `oba_agencies_match`
+* `oba_tracked_agencies_count`
+* `oba_tracked_agencies_info`
 
 Question answered:
 
-> “Does the coverage endpoint match the static GTFS dataset?”
+> “Which agencies does Watchdog's static GTFS cover?”
+
+Watchdog has no metric for whether the backend's agencies match its static GTFS. When they differ in server mode, it starts a static refresh instead.
 
 ### Why This Section Exists
 
@@ -219,7 +222,7 @@ Answers:
 
 Metrics:
 
-* `oba_realtime_records_total`
+* `oba_realtime_records_count`
 * `oba_realtime_trips_matched_count`
 * `oba_realtime_trips_unmatched_count`
 * `oba_realtime_trip_match_ratio`
@@ -244,7 +247,7 @@ Question answered:
 
 Metrics:
 
-* `oba_agencies_with_coverage_count`
+* `oba_tracked_agencies_count`
 * `oba_scheduled_trips_count`
 
 Question answered:
@@ -315,7 +318,7 @@ Question answered:
 
 Metrics:
 
-* `oba_unmatched_stop_location`
+* `oba_unmatched_stop_info`
 
 Question answered:
 

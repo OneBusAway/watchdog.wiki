@@ -415,7 +415,7 @@ flowchart TD
 - Includes support one level only. Included resources do not contain their own `included` resources.
 - The representation returned through a loader must match the representation returned by the resource's normal GET endpoint.
 
-The design is described in the [Including related resources section of the Investigation API design](https://github.com/OneBusAway/watchdog/blob/feat/investigation-db/docs/investigation-api.md#including-related-resources).
+The design is described in the [Including related resources section of the Investigation API design](https://github.com/OneBusAway/watchdog/blob/main/docs/investigation-api.md#including-related-resources).
 
 ## 14. Testing an endpoint
 
@@ -490,7 +490,7 @@ Each file and function has comments explaining its responsibility. If this guide
 
 ## Further reading
 
-- [Investigation API design](https://github.com/OneBusAway/watchdog/blob/feat/investigation-db/docs/investigation-api.md): API conventions, endpoint specifications, and implementation decisions.
+- [Investigation API design](https://github.com/OneBusAway/watchdog/blob/main/docs/investigation-api.md): API conventions, endpoint specifications, and implementation decisions.
 - [Foundation issue #196](https://github.com/OneBusAway/watchdog/issues/196): the shared foundation requirements.
 - [Foundation PR #263](https://github.com/OneBusAway/watchdog/pull/263): the actual implementation and tests.
-- [Historical investigation schema](https://github.com/OneBusAway/watchdog/blob/feat/investigation-db/docs/historical-investigation-schema.md): the database tables and views used by endpoint queries.
+- [Historical investigation schema](https://github.com/OneBusAway/watchdog/blob/main/docs/historical-investigation-schema.md): the database tables and views used by endpoint queries.
