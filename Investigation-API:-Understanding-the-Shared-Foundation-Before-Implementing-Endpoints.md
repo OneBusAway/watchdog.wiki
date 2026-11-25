@@ -275,6 +275,20 @@ The endpoint must choose the appropriate cache policy:
 
 A single-episode endpoint should use short caching while the episode is open, then immutable caching once it is closed.
 
+**Responses with `include` use `cacheShort()`.** A response is only as fresh as its most changeable part. A bounding box never changes, for example, but it can include its `server` or `agency`, and those can. If the response kept the 24-hour cache, a client could show an outdated server for a day without knowing it. So whenever a request uses `include`, switch to the short cache, whatever names are requested:
+
+```go
+cache := cacheImmutable(time.Time{})
+if inc.requested() {
+	cache = cacheShort()
+}
+s.writeJSON(w, r, body, cache)
+```
+
+Caching too short only costs an extra request when a client asks again. Caching too long silently returns outdated data. Because the rule doesn't depend on which names your endpoint can include, it stays correct when new loaders are added later.
+
+An endpoint may keep `cacheImmutable` with `include` only when every resource it can include is immutable. If yours does, add a comment in the handler saying this is deliberate and why, so the next person doesn't mistake it for a bug or add a changeable include without noticing the cache. The design is described in [Caching and conditional requests](https://github.com/OneBusAway/watchdog/blob/main/docs/investigation-api.md#caching-and-conditional-requests).
+
 The foundation also removes the `no-store` and `Pragma` headers set by the security middleware for these successful responses, and disables HTML escaping so links remain readable.
 
 ## 11. Consistent API representations
@@ -459,7 +473,7 @@ Use this checklist to verify that the endpoint follows the foundation:
 - Invalid parameters are collected and returned together.
 - All database reads, including included-resource loading, happen inside one `s.read` call and use its context.
 - Errors are passed to `s.fail`.
-- Successful responses go through `s.writeJSON` with the correct cache policy.
+- Successful responses go through `s.writeJSON` with the correct cache policy, and use `cacheShort()` whenever the request has `include`.
 - Timestamps and dates use `apiTime` and `apiDate`.
 - Nullable fields remain present, and links to nonexistent resources are omitted.
 - The GET handler and loader use the same representation builder.
