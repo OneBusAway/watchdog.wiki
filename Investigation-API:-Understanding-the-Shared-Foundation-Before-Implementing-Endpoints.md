@@ -270,7 +270,7 @@ The endpoint must choose the appropriate cache policy:
 
 | Policy | When to use it | Cache duration |
 |---|---|---|
-| `cacheShort()` | Data that can change, such as open episodes, lists, clusters, and counts | 30 seconds |
+| `cacheShort()` | Data that can change, such as open episodes, lists, clusters, and counts, and any response with `include` | One fetch interval (`--fetch-interval`, 30 seconds by default) |
 | `cacheImmutable(t)` | Data that will never change, such as closed episodes, their static contexts and evidence, OBA responses, static versions, rule versions, and bounding boxes | 24 hours |
 
 A single-episode endpoint should use short caching while the episode is open, then immutable caching once it is closed.
