@@ -1,16 +1,20 @@
+This page explains how Watchdog's end-to-end (E2E) suite works, how to run it, and how to add a case to it. It starts with the big picture and gets more detailed as it goes. You don't need to have read the code first.
+
+If you only want to run the suite, go to [section 2](#2-run-it-first). If you want to know what's covered and what's still missing, go to [section 10](#10-what-is-done-and-what-is-not).
+
+The suite was proposed in [#467](https://github.com/OneBusAway/watchdog/issues/467) and added in [PR #471](https://github.com/OneBusAway/watchdog/pull/471).
+
 ## 1. What are we trying to test?
 
-Watchdog collects data from OneBusAway (OBA) servers and GTFS feeds, evaluates that data, and records investigation results when it detects anomalies.
+Watchdog collects data from OneBusAway (OBA) servers and GTFS feeds. When it sees a problem, it opens an episode: a record of one incident, with a start, the evidence behind it and, once the problem goes away, an end. Clients read episodes through the Investigation API.
 
-Testing this behavior against real OBA servers is difficult. We need predictable data, reproducible failures, and control over when those failures appear and disappear.
+We want to test that whole path, from bad transit data coming in to a correct episode coming out. Real agencies make that hard:
 
-The E2E test environment solves this by providing a simulated OBA server called **feedsim**.
+- We can't choose when an agency has a problem, or which one.
+- We can't make it recover on demand.
+- We can't share agency credentials with every contributor.
 
-Instead of depending on real transit data, we control the simulated agency and its responses. We can start with healthy data, introduce specific faults, and then restore the original state.
-
-The test suite runs a real Watchdog instance against these simulated servers and verifies the results through Watchdog's API.
-
-At a high level:
+So the suite uses a simulated agency server called feedsim, which we can break and repair whenever we want. Watchdog itself is not mocked. The suite runs the real application with a real PostgreSQL database, and only the upstream agency is simulated.
 
 ```mermaid
 flowchart TD
@@ -22,77 +26,69 @@ flowchart TD
     end
     DB[("PostgreSQL")]
 
-    R -->|"Changes the scenario phase"| F
+    R -->|"Changes the simulated data"| F
     W -->|"Fetches OBA and GTFS data"| F
-    W -->|"Stores investigations"| DB
-    R -->|"Checks expected results"| API
-    API -->|"Reads investigations"| DB
+    W -->|"Stores episodes"| DB
+    R -->|"Checks the results"| API
+    API -->|"Reads episodes"| DB
 ```
 
-The important distinction is that feedsim controls the **input**, Watchdog processes that input, and the test runner verifies the **output**.
+In short, feedsim controls the input, Watchdog processes it, and the runner checks the output. The runner never tells Watchdog to open or close an episode, and it never reads the database.
 
-This is not a mocked Watchdog test. The environment runs the actual Watchdog application, with a simulated upstream data source.
+| Part | Where it lives | What it does |
+|---|---|---|
+| feedsim | [`tools/feedsim`](https://github.com/OneBusAway/watchdog/tree/main/tools/feedsim) | Pretends to be OBA agencies: serves static GTFS, GTFS Realtime and the OBA API calls Watchdog makes |
+| Test stack | [`test/e2e/docker-compose.yml`](https://github.com/OneBusAway/watchdog/blob/main/test/e2e/docker-compose.yml) | Starts feedsim, Watchdog and PostgreSQL together |
+| Runner | [`test/e2e/e2e_test.go`](https://github.com/OneBusAway/watchdog/blob/main/test/e2e/e2e_test.go) | Switches the simulated data and checks the API |
+| Cases | [`test/e2e/cases`](https://github.com/OneBusAway/watchdog/tree/main/test/e2e/cases) | YAML files that say what to switch and what to expect |
 
-## 2. The three main components
+## 2. Run it first
 
-The E2E environment consists of three main components.
+You need Docker and Go. From the repository root:
 
-### 2.1 feedsim: the simulated OBA server
+```bash
+make e2e
+```
 
-`tools/feedsim` is a standalone HTTP server that behaves like an OBA agency.
+This builds and starts the stack, then runs every case. The stack stays up afterwards so you can look around:
 
-It provides the data Watchdog normally collects, including:
+- The feedsim page at <http://127.0.0.1:8090/> lists every scenario and lets you switch phases by hand.
+- The Watchdog API is at <http://127.0.0.1:4100/>, with the token `e2e-test-token`.
 
-- GTFS static feeds.
-- GTFS Realtime vehicle positions.
-- GTFS Realtime trip updates.
-- OBA API responses, such as current time, metrics, and vehicles for an agency.
-- A metadata endpoint used by the simulator.
+Try it once by hand: open the feedsim page, switch `vehicle-anomalies` to `faulty`, wait a few seconds, and ask Watchdog what it found.
 
-It also provides a control API that lets the test runner change the state of a simulated agency.
+```bash
+curl -H 'Authorization: Bearer e2e-test-token' 'http://127.0.0.1:4100/v1/vehicle-anomaly-episodes?status=open'
+```
 
-The simulator is not a separate Watchdog instance. It only acts as the upstream data source.
+You should see three open episodes. Switch the scenario to `recovered` and they close. The suite automates exactly this.
 
-### 2.2 Watchdog: the application under test
+Other commands:
 
-The Docker environment runs a real Watchdog instance.
+| Command | What it does |
+|---|---|
+| `make e2e-up` | Starts the stack without running the cases |
+| `make e2e-logs` | Follows the Watchdog and feedsim logs |
+| `make e2e-down` | Stops the stack and discards the database |
 
-It is configured with the simulated OBA servers and their feed URLs. Watchdog periodically fetches their data, processes it, and records investigation results in PostgreSQL.
+## 3. The words you need
 
-The test environment uses a five-second fetch interval to make tests run faster than they would with the normal default interval.
+| Word | Meaning |
+|---|---|
+| Scenario | One simulated agency: its stops, routes, trips and vehicles, plus its phases |
+| Phase | The condition the scenario is in right now, such as `healthy` or `faulty` |
+| Baseline | The scenario's normal data, before a phase changes anything |
+| Case | One YAML test file. It uses one scenario and has a list of steps |
+| Step | One part of a case. It can switch the phase, then it runs checks |
+| Check | One API request and what its response should contain |
+| Episode | Watchdog's record of one incident |
+| Collection | One round of Watchdog fetching and evaluating data |
 
-### 2.3 The E2E runner: the test coordinator
+A scenario belongs to feedsim and a case belongs to the runner. Several cases can use the same scenario.
 
-`test/e2e` contains the Go test runner and YAML-defined test cases.
+## 4. Scenarios and phases
 
-The runner coordinates the test:
-
-1. Starts by waiting for Watchdog to become ready.
-2. Resets the relevant simulator scenario.
-3. Resolves the corresponding Watchdog server and agency IDs.
-4. Waits for the initial collection.
-5. Changes the simulator to the requested phase.
-6. Checks Watchdog's API until the expected result appears or the timeout is reached.
-
-The runner does not implement individual anomaly-detection rules. It describes the test flow and checks the behavior exposed by Watchdog's API.
-
-## 3. Understanding scenarios and phases
-
-This is the most important concept to understand before looking at the test cases.
-
-A **scenario** represents one simulated agency and its environment.
-
-A scenario contains:
-
-- Its static transit data, such as stops, routes, and trips.
-- Its baseline vehicle state.
-- A set of named phases that describe changes to that baseline.
-
-A **phase** represents the current condition of that scenario.
-
-For example, imagine a scenario named `vehicle-anomalies`.
-
-It represents one agency with a few vehicles and some static transit data. It can move through three phases:
+A scenario usually moves through phases like these:
 
 ```mermaid
 stateDiagram-v2
@@ -107,50 +103,37 @@ stateDiagram-v2
     Recovered --> Healthy: Reset
 ```
 
-The phases describe different versions of the same simulated agency. They do not create new agencies or change the identity of the scenario.
+A phase lists only what differs from the baseline, so nothing is repeated. This is from [`vehicle-anomalies.yaml`](https://github.com/OneBusAway/watchdog/blob/main/tools/feedsim/scenarios/vehicle-anomalies.yaml):
 
-### 3.1 Why are phases defined as changes to a baseline?
+```yaml
+phases:
+  - name: healthy
+  - name: faulty
+    vehicles:
+      V1: {lat: 0, lon: 0}
+      V2: {timestamp_offset: -10m}
+      V3: {lat: 40.0, lon: -100.0, status: STOPPED_AT}
+  - name: recovered
+```
 
-Instead of repeating the complete vehicle state in every phase, feedsim uses the healthy state as the baseline.
+`recovered` overrides nothing, so every vehicle goes back to its baseline.
 
-A faulty phase only describes what changes.
+A field the phase leaves out keeps its baseline value, while a field set to `0` becomes zero. V1 above really does move to `0,0`. The Go code uses pointers to tell the two apart: `nil` means unchanged.
 
-For example:
+A phase can also break an endpoint instead of changing the data:
 
-- Healthy: vehicle V1 has normal coordinates.
-- Faulty: vehicle V1 has invalid coordinates.
-- Recovered: no override is applied, so V1 returns to its healthy coordinates.
+| Fault | Effect |
+|---|---|
+| `status` | Answers with that HTTP status |
+| `body` | Answers with an `empty`, `truncated` or `garbage` body |
+| `delay` | Waits before answering |
+| `header_timestamp_offset` | Shifts the GTFS Realtime header timestamp |
 
-This makes scenarios easier to maintain. A phase only needs to describe the behavior it introduces.
+Feed timestamps are relative to the current time, so the data never goes stale by itself. feedsim checks scenario files when it starts and rejects unknown fields and bad references.
 
-### 3.2 What does `nil` mean compared with zero?
+## 5. How feedsim picks what to serve
 
-Some vehicle state fields use pointers to distinguish between two different instructions:
-
-- `nil` means leave the baseline value unchanged.
-- A pointer to zero means explicitly set the value to zero.
-
-This distinction matters because zero can be a valid value.
-
-For example, if a phase does not specify a vehicle's current stop sequence, the simulator should retain the baseline value. But if the phase explicitly specifies zero, the simulator should return zero.
-
-Without this distinction, the simulator could not reliably express both cases.
-
-## 4. How does feedsim know which scenario to serve?
-
-A single feedsim container can serve multiple simulated agencies.
-
-The Docker Compose configuration assigns different hostnames to the same container. For example:
-
-- `baseline.sim`
-- `unmatched.sim`
-- `vehicle-anomalies.sim`
-
-These hostnames resolve to the same feedsim service, but they identify different scenarios.
-
-When a request arrives, feedsim uses the hostname to determine which scenario the request belongs to. The scenario is selected from the first hostname label.
-
-For example:
+One feedsim container serves every scenario. Docker gives it one hostname per scenario, such as `baseline.sim` or `vehicle-anomalies.sim`, and all of them point to that same container. feedsim reads the first part of the hostname to choose the scenario, then applies the active phase.
 
 ```mermaid
 flowchart TD
@@ -159,162 +142,62 @@ flowchart TD
     C -->|"baseline"| D["Baseline scenario"]
     C -->|"unmatched"| E["Unmatched scenario"]
     C -->|"vehicle-anomalies"| F["Vehicle anomalies scenario"]
-    D --> G["Read active phase"]
+    D --> G["Apply the active phase"]
     E --> G
     F --> G
-    G --> H["Generate response"]
-    H --> I["Return OBA or GTFS data"]
+    G --> H["Return OBA or GTFS data"]
 ```
 
-The hostname selects the scenario. The active phase determines which version of that scenario's data is returned.
+So the hostname selects the agency, and the phase selects the condition that agency is in. When hostnames aren't practical, such as on your own machine, `/s/{scenario}/...` in the URL works too.
 
-This distinction is important:
+Every scenario uses the agency ID `sim`. They stay separate because Watchdog identifies an agency by its OBA base URL together with its agency ID.
 
-**Changing the hostname selects a different simulated agency. Changing the phase changes the data returned by the already-selected agency.**
+feedsim answers two kinds of requests:
 
-For local development, feedsim also supports the `/s/{scenario}/...` URL form. This makes it possible to address a scenario directly without relying on Docker hostname routing.
+| Request | Who sends it | Example |
+|---|---|---|
+| Control | The runner, or you | `POST /_sim/scenarios/vehicle-anomalies/phase` with `{"phase": "faulty"}` |
+| Data | Watchdog | `GET /vehicle-positions.pb` |
 
-## 5. How does the test runner change a scenario?
+`POST /_sim/scenarios/{name}/reset` puts a scenario back in its first phase. A control request changes what feedsim will serve next. It doesn't tell Watchdog anything.
 
-feedsim has a control API separate from the OBA and GTFS endpoints.
+## 6. How Watchdog notices a change
 
-The runner can use:
-
-```text
-POST /_sim/scenarios/{name}/phase
-```
-
-to activate a phase, or:
-
-```text
-POST /_sim/scenarios/{name}/reset
-```
-
-to reset the scenario.
-
-For example, activating the faulty phase of `vehicle-anomalies` changes the scenario's current state.
-
-Conceptually, the request looks like:
-
-```http
-POST /_sim/scenarios/vehicle-anomalies/phase
-Content-Type: application/json
-
-{
-  "phase": "faulty"
-}
-```
-
-This does not change Watchdog's configuration, its server identity, or its agency ID.
-
-It changes the state feedsim will use when responding to subsequent requests for that scenario.
-
-There are therefore two different types of HTTP requests in this environment:
-
-| Request type | Purpose |
-|---|---|
-| Control API | Changes or resets simulator state |
-| OBA / GTFS endpoints | Serves the data Watchdog collects |
-
-Think of the control API as the test's remote control. It changes what the simulator will serve, but it does not directly tell Watchdog to collect anything.
-
-### 5.1 Control plane versus data plane
-
-```mermaid
-flowchart TD
-    R["E2E test runner"] -->|"Control request: activate phase"| C
-    C["feedsim control API"] -->|"Updates"| S[("feedsim scenario state")]
-    S -->|"Active phase"| D["feedsim OBA / GTFS endpoints"]
-    D -->|"Response to Watchdog's GET"| W["Watchdog collector"]
-    W --> P["Process data and update investigations"]
-```
-
-The runner controls feedsim. Watchdog independently fetches the data.
-
-This is why changing a phase does not immediately create an investigation. Watchdog must make another collection request and process the response.
-
-## 6. How does Watchdog actually receive the simulated data?
-
-Watchdog uses a **pull-based collection model**.
-
-It does not receive data pushed to it by feedsim. Instead, Watchdog periodically sends HTTP requests to the configured OBA and GTFS URLs.
-
-The sequence looks like this:
+Watchdog pulls its data. It asks feedsim on its own schedule, so a phase change is only noticed at the next collection.
 
 ```mermaid
 sequenceDiagram
-    participant Runner as E2E Runner
+    participant Runner as E2E runner
     participant Sim as feedsim
     participant WD as Watchdog
     participant DB as PostgreSQL
 
-    Runner->>Sim: Activate healthy phase
-    Note over Sim: Scenario now serves healthy data
-
-    WD->>Sim: Fetch OBA / GTFS data
+    WD->>Sim: Fetch data
     Sim-->>WD: Healthy data
-    WD->>DB: Process and persist results
+    Note over WD: No problem, so no episode
 
     Runner->>Sim: Activate faulty phase
-    Note over Sim: Scenario now serves faulty data
+    Note over Sim: Now serves faulty data
+    Note over WD: Not aware of the change yet
 
-    Note over WD: Wait for next collection cycle
-    WD->>Sim: Fetch OBA / GTFS data
+    WD->>Sim: Fetch data (next collection)
     Sim-->>WD: Faulty data
-    WD->>WD: Evaluate data
-    WD->>DB: Record investigation and evidence
+    WD->>WD: Evaluate
+    WD->>DB: Open episode with evidence
 ```
 
-The important detail is the timing between phase activation and the next collection cycle.
+The stack sets `--fetch-interval 5`, so a collection is due about every five seconds instead of the default 30. That doesn't guarantee a result within five seconds, because fetching and processing take time too. This is why checks retry instead of sleeping for a fixed time.
 
-For example, if the fetch interval is five seconds:
+A healthy agency writes very little history. Realtime data is stored when an episode opens, changes or closes, so an agency that has never had a problem has no vehicles, vehicle-position endpoints or responses in the API.
 
-- At 10:00:00, Watchdog fetches healthy data.
-- At 10:00:02, the runner activates the faulty phase.
-- At approximately 10:00:05, Watchdog makes its next collection request.
-- It receives the faulty data and processes it.
+## 7. What the runner does
 
-The exact time depends on where the phase change falls relative to the collection schedule and how long the request and processing take.
-
-### 6.1 What does the five-second fetch interval mean?
-
-The fetch interval controls how frequently Watchdog attempts to collect data.
-
-The E2E environment uses:
-
-```text
---fetch-interval 5
-```
-
-The normal default is 30 seconds.
-
-A shorter interval reduces the time tests spend waiting for Watchdog's next collection cycle.
-
-It does not mean:
-
-- Watchdog checks the simulator exactly every five seconds under all circumstances.
-- Every request succeeds.
-- Every response is processed successfully.
-- An investigation is guaranteed to appear within five seconds.
-
-It only makes the collection cycle more frequent.
-
-## 7. How does the test runner know what to verify?
-
-The test runner and Watchdog operate independently.
-
-The runner changes the simulator's state, while Watchdog collects and processes data on its own schedule.
-
-The runner then checks the public Watchdog API to verify the expected behavior.
-
-This means the runner does not directly inspect Watchdog's internal processing or database state for every assertion. It verifies the behavior exposed through the API.
-
-The general flow is:
+The runner is generic Go code. It knows how to run a case, and the YAML says what the case is.
 
 ```mermaid
 flowchart TD
     A["Wait until Watchdog is ready<br/>(once per run)"] --> B["Reset the scenario"]
-    B --> C["Resolve server and agency IDs<br/>(retries until the first collection is recorded)"]
+    B --> C["Look up server and agency IDs<br/>(retries until Watchdog has recorded them)"]
     C --> D["Start step: activate its phase, if it sets one"]
     D --> E["Request the API and evaluate the response"]
     E --> F{"Expected result?"}
@@ -331,189 +214,17 @@ flowchart TD
     L -->|"No"| M["Report the case result"]
 ```
 
-### 7.1 Why does the runner wait for readiness first?
+A few points that are easy to miss:
 
-The runner first calls `waitReady` and waits for Watchdog's health check.
+- Ready only means that Watchdog is running with at least one server configured. It doesn't mean Watchdog has collected anything.
+- The runner knows a scenario by name, but the API needs Watchdog's own IDs. It finds them through the scenario's base URL, and retries because they exist only once Watchdog has recorded that server and agency. It doesn't wait for a realtime collection.
+- A check retries for 30 seconds unless it sets `within`. A failed check doesn't stop the case. The runner reports every failure together at the end.
+- A check can save a value from a response, such as an episode's link, and a later check can use it. That's how cases follow links the way a real client would.
+- The last response of every check is kept in `test/e2e/out/{case}/`.
 
-This confirms that Watchdog has started and is ready to accept requests.
+### Which cases run at the same time
 
-However, **readiness does not mean that Watchdog has already collected data from every configured agency**.
-
-That is why the runner performs additional steps after readiness.
-
-### 7.2 Why does it resolve server and agency IDs?
-
-The test cases refer to a scenario by name and use its configured base URL to identify the corresponding Watchdog server and agency.
-
-The runner needs the actual IDs returned by Watchdog before it can make API requests for that agency.
-
-The scenario name is a simulator concept. The server and agency IDs are Watchdog concepts.
-
-They are related through the configured base URL and agency configuration, but they are not interchangeable.
-
-### 7.3 Why wait for the first collection?
-
-Starting Watchdog does not guarantee that its first collection has completed.
-
-The runner waits for the initial collection before activating the next phase. This gives the test a known starting point.
-
-Without this step, the runner could activate the faulty phase before Watchdog has collected the healthy baseline.
-
-The resulting test would then have an unclear starting state.
-
-## 8. How are test cases defined?
-
-The E2E runner is a generic Go execution engine. The individual test cases are defined in YAML.
-
-This separation allows the suite to describe different scenarios and expected results without implementing a new Go test function for every case.
-
-A test case can describe:
-
-- Which scenario to use.
-- Which phase to activate.
-- Which Watchdog API endpoint to check.
-- What response or value is expected.
-- How long to retry a check.
-- Which values should be saved for later checks.
-
-The runner reads the YAML and executes the defined steps.
-
-### 8.1 What belongs in YAML and what requires Go changes?
-
-This is an important distinction when extending the suite.
-
-| Change | Usually requires |
-|---|---|
-| Change an expected value | YAML |
-| Add a case using existing checks | YAML |
-| Add another phase to a scenario | Scenario YAML |
-| Add a new supported API check | Go runner |
-| Add a new assertion operator | Go runner |
-| Change global retry behavior | Go runner |
-| Change how feedsim serves an endpoint | feedsim Go code |
-| Change Watchdog's anomaly-detection behavior | Watchdog application code |
-
-In other words, YAML describes **what to test**, while the Go runner defines **how to execute and verify it**.
-
-### 8.2 Why does the runner save values?
-
-Some tests need to use a value returned by an earlier API request in a later request.
-
-For example, a test might first retrieve an investigation and then use its ID or URL in a subsequent check.
-
-The runner can save values from earlier responses and reference them later.
-
-This avoids hardcoding values that are generated dynamically by Watchdog.
-
-## 9. How does feedsim generate its responses?
-
-feedsim is more than a collection of static HTTP response fixtures.
-
-It maintains scenario state and generates responses based on the selected scenario and its active phase.
-
-Conceptually, its responsibilities can be understood as four parts:
-
-```mermaid
-flowchart TD
-    A["Scenario definitions"] --> B["Load and validate"]
-    B --> C["Scenario state"]
-    D["Control API"] -->|"Change phase / reset"| C
-    E["Incoming HTTP request"] --> F["Select scenario"]
-    F --> G["Read active phase"]
-    C --> G
-    G --> H["Build endpoint response"]
-    H --> I["Return HTTP response"]
-```
-
-### 9.1 Scenario definitions
-
-Scenario definitions describe the static agency data, baseline state, and available phases.
-
-Startup validation checks the scenario definitions and rejects invalid configuration, including unknown YAML fields and invalid references.
-
-This helps catch mistakes before the tests begin.
-
-### 9.2 Scenario state
-
-The simulator keeps track of the current phase for each scenario.
-
-When the runner activates a new phase, the simulator updates that state.
-
-Subsequent requests use the updated state.
-
-### 9.3 HTTP endpoints
-
-feedsim serves the endpoints that Watchdog needs to collect data.
-
-These include:
-
-- GTFS static feed downloads.
-- GTFS Realtime vehicle positions.
-- GTFS Realtime trip updates.
-- OBA current-time and metrics endpoints.
-- OBA vehicles-for-agency endpoint.
-- The v2 metadata endpoint, which currently returns 404.
-
-The response is generated using the selected scenario and its active phase.
-
-### 9.4 Time-dependent data
-
-Some transit data includes timestamps.
-
-feedsim uses timestamps relative to the current time so that test fixtures do not become stale simply because they were created on a different day.
-
-The static GTFS ZIP is deterministic on the same day, which helps keep test data reproducible.
-
-## 10. How are scenarios isolated when they share one container?
-
-Each scenario has its own name and state, even though multiple scenarios are served by the same feedsim process.
-
-Docker aliases provide the hostname used to select a scenario.
-
-For example:
-
-```mermaid
-flowchart LR
-    subgraph NET["Docker network aliases"]
-        A1["baseline.sim"]
-        A2["unmatched.sim"]
-        A3["vehicle-anomalies.sim"]
-    end
-    subgraph SIM["One feedsim container"]
-        S1[("baseline state")]
-        S2[("unmatched state")]
-        S3[("vehicle-anomalies state")]
-    end
-
-    A1 --> S1
-    A2 --> S2
-    A3 --> S3
-```
-
-The aliases do not represent separate containers. They are different names that resolve to the same service.
-
-This makes it possible to run multiple simulated agencies without starting a separate simulator process for each one.
-
-The current test setup uses the same agency ID, `sim`, for the simulated agencies. Their base URLs distinguish the different server configurations.
-
-Watchdog's identity model uses the combination of the OBA base URL and agency ID, so the shared agency ID does not make these separate simulated servers the same agency.
-
-## 11. How do the test cases run in parallel?
-
-The runner groups test cases by scenario.
-
-- Different scenarios can run in parallel.
-- Cases that share the same scenario run sequentially.
-
-Why?
-
-Because changing a scenario's active phase affects every request to that scenario.
-
-If two tests sharing one scenario ran at the same time, one could change the phase while the other was still checking its expected behavior.
-
-That would make the test results unpredictable.
-
-The execution model avoids this by keeping tests that share a scenario sequential while allowing independent scenarios to run concurrently.
+Cases on different scenarios run in parallel. Cases on the same scenario run one after another, because switching the phase for one would change the data under the other.
 
 ```mermaid
 flowchart TD
@@ -527,164 +238,130 @@ flowchart TD
     S3 --> C4["vehicle-anomalies"]
 ```
 
-## 12. Understanding the vehicle-anomalies example
+### Pending cases
 
-The `vehicle-anomalies` scenario is a useful example because it demonstrates how the different pieces work together.
+A case marked `pending` names the issue that has to land before it can pass. It still runs. If its checks fail, it's reported as skipped. If they all pass, the suite fails, so nobody forgets to remove the marker.
 
-The scenario starts with healthy vehicle data and introduces three different anomalies in its faulty phase.
+## 8. A full example: vehicle-anomalies
 
-| Vehicle | Fault | Expected detection |
-|---|---|---|
-| V1 | Coordinates are `0,0` | `invalid_coordinate` |
-| V2 | Position timestamp is ten minutes old | Stale vehicle |
-| V3 | `STOPPED_AT` position is outside the stop bounding box | Stop-location anomaly |
+This case puts sections 4 to 7 together. Three vehicles each get a different problem, then recover.
 
-The test activates the faulty phase and checks that Watchdog creates three open investigations.
-
-It also checks the associated evidence and recovery behavior.
-
-The intended lifecycle is:
+| Vehicle | What feedsim changes | Episode that opens | Close reason |
+|---|---|---|---|
+| V1 | Coordinates become `0,0` | `invalid_coordinate` | `coordinates_valid_again` |
+| V2 | Timestamp becomes ten minutes old | `stale_source_timestamp` | `fresh_source_timestamp` |
+| V3 | Stopped far outside the bounding box of the stops | `stopped_out_of_bounds` | `inside_bounding_box` |
 
 ```mermaid
 sequenceDiagram
     participant Runner as E2E runner
     participant Sim as feedsim
-    participant WD as Watchdog collector
-    participant DB as PostgreSQL
+    participant WD as Watchdog
     participant API as Investigation API
 
-    Runner->>Sim: Reset scenario
-    Note over Sim: Healthy baseline
-    WD->>Sim: Fetch data
-    Sim-->>WD: Healthy vehicles
+    Runner->>Sim: Reset, then healthy phase
+    Runner->>API: Check that nothing is open
 
     Runner->>Sim: Activate faulty phase
     WD->>Sim: Next collection
-    Sim-->>WD: Three anomalous vehicles
-    WD->>WD: Evaluate anomalies
-    WD->>DB: Open investigations with evidence
-
-    Runner->>API: Check open investigations
-    API->>DB: Query
-    DB-->>API: Three open investigations
-    API-->>Runner: Three open investigations
+    Sim-->>WD: Three faulty vehicles
+    WD->>WD: Open three episodes
+    Runner->>API: Check episodes and evidence
 
     Runner->>Sim: Activate recovered phase
     WD->>Sim: Next collection
     Sim-->>WD: Healthy vehicles
-    WD->>WD: Evaluate recovery
-    WD->>DB: Close investigations
-
-    Runner->>API: Check investigation recovery
-    API->>DB: Query
-    DB-->>API: Closed investigations and evidence
-    API-->>Runner: Closed investigations and evidence
+    WD->>WD: Close three episodes
+    Runner->>API: Check close reasons
 ```
 
-This example demonstrates the complete path from changing simulator input to observing the resulting investigation behavior.
+The case expects exactly three episodes, so it also fails if an extra rule fires. For example, V1 at `0,0` must not open a `stopped_out_of_bounds` episode as well. It follows the links to the evidence, responses, vehicle, rule version and bounding box too.
 
-## 13. Fault injection
+## 9. Add or change a case
 
-feedsim can also simulate failures at the HTTP endpoint level.
+Start with the smallest change that does the job:
 
-This is useful when testing how Watchdog behaves when an upstream server or feed is unavailable or returns unexpected responses.
+| You want to | Change |
+|---|---|
+| Change an expected value, or add a check or case | A file in `test/e2e/cases` |
+| Simulate a new condition for an existing agency | A phase in `tools/feedsim/scenarios` |
+| Simulate a new agency | A new scenario file, plus the two entries below |
+| Compare a response in a way no assertion supports | `test/e2e/e2e_test.go` |
+| Serve something feedsim can't serve yet | The Go code in `tools/feedsim` |
+| Change what Watchdog detects | Watchdog itself, not the suite |
 
-Supported fault types include:
+A new scenario also needs a hostname alias in `test/e2e/docker-compose.yml` and an entry in `test/e2e/watchdog-config.json`. Without them, Watchdog never fetches it.
 
-- Returning a specific HTTP status.
-- Returning an empty response body.
-- Returning a truncated response body.
-- Returning an invalid or garbage response body.
-- Delaying a response.
-- Shifting the header timestamp.
+A good case:
 
-These faults let scenarios represent more than just incorrect transit data. They can also represent failures in the upstream services Watchdog depends on.
+1. Starts from a healthy state.
+2. Introduces one controlled problem.
+3. Checks that the right episode opens, and only that one.
+4. Follows its links to check the evidence.
+5. Restores healthy data.
+6. Checks that the episode closes for the right reason.
 
-## 14. Running the E2E environment
+A check looks like this:
 
-The E2E Docker Compose setup runs:
+```yaml
+- name: one open episode per anomaly
+  get: /v1/vehicle-anomaly-episodes?server_id={server_id}&status=open
+  expect:
+    body:
+      - {path: items, count: 3}
+      - {path: items, contains: {anomaly_type: invalid_coordinate, vehicle_id: V1}}
+  save:
+    invalid_episode: "items[vehicle_id=V1].links.self"
+```
 
-- Watchdog.
-- PostgreSQL.
-- feedsim.
+The [E2E README](https://github.com/OneBusAway/watchdog/blob/main/test/e2e/README.md) lists every assertion and variable, and the [feedsim README](https://github.com/OneBusAway/watchdog/blob/main/tools/feedsim/README.md) lists every scenario field and fault.
 
-PostgreSQL uses a temporary filesystem (`tmpfs`) because the database only needs to persist for the lifetime of the test environment.
-
-Watchdog runs in server mode with one configured entry per scenario.
-
-The fetch interval is overridden to five seconds to reduce test execution time.
-
-The environment also binds its ports to localhost.
-
-The health check uses an explicit override because the previous `wget --spider` check sent a HEAD request, which resulted in a 405 response (#469).
-
-Common commands:
+Run just your case, with every check logged:
 
 ```bash
-make e2e-up
-make e2e
-make e2e-logs
-make e2e-down
+cd test/e2e && go test -tags=e2e -count=1 -v -run 'TestCases/vehicle-anomalies' .
 ```
 
-The feedsim web UI is available at:
+This expects the stack to be up already. The part after `TestCases/` matches the scenario name first, so to pick one case of a shared scenario, use `TestCases/unmatched/unmatched-stops`.
 
-```text
-http://127.0.0.1:8090/
-```
+When a check fails:
 
-From the UI, you can inspect scenarios and switch between their phases.
+1. Read its saved response in `test/e2e/out/{case}/`.
+2. Look at the scenario on the feedsim page: is it in the phase you expect, and have the request counts gone up?
+3. Follow `make e2e-logs` for Watchdog errors.
+4. History is kept between runs. If an old episode is in the way, run `make e2e-down` to start clean, and filter on `opened_from={case_start}&opened_to={hour_ahead}` in the case.
+5. feedsim and Watchdog read their files at startup. After you change a scenario or the Watchdog config, run `make e2e-down` and then `make e2e`.
 
-The Watchdog API is exposed on:
+## 10. What is done and what is not
 
-```text
-http://127.0.0.1:4100/
-```
+As of December 2026. The linked issues have the current state.
 
-This is useful when manually observing how the API changes as the simulator moves from healthy to faulty and recovered states.
+### Done
 
-## 15. Current test coverage
+| Case | What it checks |
+|---|---|
+| `api-basics` | Servers, agencies, static versions, sources, anomaly types, rule versions, cluster schemes, counts and error responses |
+| `vehicle-anomalies` | Three anomaly types open with evidence and close with the right reason |
+| `unmatched-stops` | One stop in the static bundle and one outside it open, then close as `not_reported` |
 
-The current E2E suite includes:
+Together these cover 35 of the 41 Investigation API endpoints. Covered means that a case calls the endpoint. Some of those checks still need to be stronger, as listed below.
 
-- `api-basics`
-- `vehicle-anomalies`
-- `unmatched-stops`
-- `unmatched-trips` (pending)
+CI type-checks the suite through `make vet`, but doesn't run it.
 
-The suite covers 35 of the 41 Investigation API endpoints.
+### Not done yet
 
-The remaining six unmatched-trip endpoints are tracked in [#468](https://github.com/OneBusAway/watchdog/issues/468) and are blocked by [#157](https://github.com/OneBusAway/watchdog/issues/157).
+| Gap | Tracked in |
+|---|---|
+| The six unmatched-trip endpoints. `unmatched-trips` is written but pending, because Watchdog doesn't record unmatched trips yet | [#468](https://github.com/OneBusAway/watchdog/issues/468), blocked by [#157](https://github.com/OneBusAway/watchdog/issues/157) |
+| The healthy check runs once, and can pass before Watchdog has collected any realtime data | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| The cluster check only looks at the HTTP status | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| The `feed-outage` scenario has no case | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| V3 reports a stop that its trip doesn't visit, with no stop sequence | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| Test requests have no timeout | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| CI doesn't run the suite | [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| Watchdog doesn't fetch the trip updates feedsim serves. Watchdog has to support that before a test can cover it | Noted in [#496](https://github.com/OneBusAway/watchdog/issues/496) |
+| `/v1/healthcheck` rejects `HEAD`, so the image's own health check fails. The stack overrides it with a `GET` | [#469](https://github.com/OneBusAway/watchdog/issues/469) |
+| No case opens an `invalid_timestamp` episode | No issue yet |
+| No case covers episodes that close because an agency, server or feed was removed (`agency_unlisted`, `agency_removed`, `feed_removed`) | No issue yet |
 
-There are also some current limitations in behavioral coverage and test reliability. These are tracked separately so that the documentation can explain the current architecture without mixing it with the work needed to improve it.
-
-## 16. A useful mental model
-
-If you remember only one thing about this setup, remember the responsibilities of each component:
-
-```mermaid
-flowchart TD
-    Y["Test case YAML"] -->|"Describes the test"| R["E2E runner"]
-    R -->|"Changes scenario state"| F["feedsim"]
-    F -->|"Serves data when requested"| W["Watchdog collector"]
-    W -->|"Processes and stores results"| DB[("PostgreSQL")]
-    R -->|"Checks expected behavior"| API["Investigation API"]
-    API -->|"Reads results"| DB
-```
-
-- **YAML** describes the test.
-- **The runner** coordinates the test and verifies the result.
-- **feedsim** provides controlled upstream data.
-- **Watchdog** independently collects and processes that data.
-- **PostgreSQL** stores the resulting investigation state.
-- **The API** exposes the behavior that the test verifies.
-
-The simulator does not tell Watchdog that a phase changed. It simply starts serving different data. Watchdog discovers that data through its normal collection process.
-
-That is what makes this an end-to-end test: it exercises the path from an upstream data change, through Watchdog's collection and processing, to the externally visible result.
-
-## 17. Further reading
-
-- [Watchdog E2E reliability and behavioral coverage improvements](https://github.com/OneBusAway/watchdog/issues/467)
-- [Unmatched-trip Investigation API endpoints](https://github.com/OneBusAway/watchdog/issues/468)
-- [Watchdog health check issue](https://github.com/OneBusAway/watchdog/issues/469)
+To work on one of these, follow the [issue assignment guidelines](https://github.com/OneBusAway/watchdog/wiki/Watchdog-Issue-Assignment-Guidelines).
