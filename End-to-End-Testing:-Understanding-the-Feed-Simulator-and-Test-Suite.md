@@ -1,6 +1,6 @@
 This page explains Watchdog's end-to-end (E2E) test environment: what it is for, how its parts work together, how it is built, and how to add a test to it. It starts with the idea and gets more detailed as it goes, so it reads best from top to bottom. You need to know basic software development and HTTP, but nothing about this system.
 
-In a hurry? [Run the suite](#6-running-the-environment), [add a test](#7-adding-or-changing-a-test), or [see what is covered](#8-coverage-and-limitations).
+In a hurry? [Run the suite](#7-running-the-environment), [add a test](#8-adding-or-changing-a-test), or [see what is covered](#9-coverage-and-limitations).
 
 ## 1. The problem and the idea
 
@@ -343,7 +343,7 @@ The runner sees what any API client sees: the status, the headers and the JSON b
 
 It therefore can't tell "not yet" from "never". It keeps asking until the answer is right or time runs out.
 
-That also limits what a pass proves. It proves that the API gave the expected answer at some moment during the wait. It doesn't prove that the answer stayed that way.
+That also limits what a pass proves. It proves that the API gave the expected answer at some moment during the wait. It doesn't prove that the answer stayed that way, or that it came from the phase the step activated (section 6.1).
 
 ### 5.3 What a case looks like
 
@@ -439,7 +439,139 @@ It also checks that nothing is left open, that V1's episode now has resolution e
 
 That is the whole path: YAML told the runner to change a phase, feedsim served different data, Watchdog noticed it by itself, and the API showed the result.
 
-## 6. Running the environment
+## 6. Phase synchronization
+
+> Section 6.1 describes a problem the suite has today. The rest of this section is a proposed fix, tracked in [#506](https://github.com/OneBusAway/watchdog/issues/506). **None of it is implemented yet**, and the endpoints and fields it names may change before they exist. Sections 3 to 5 describe how the suite works now.
+
+### 6.1 The problem: the runner can move ahead of Watchdog
+
+Section 4.6 showed a gap at the start of a run. The same gap exists at every phase change. The runner controls which data feedsim serves, and Watchdog fetches that data on its own schedule (section 4.4). Nothing tells the runner when Watchdog has fetched the data for a particular phase.
+
+Suppose a case moves through three phases:
+
+```text
+healthy → faulty → recovered
+```
+
+If the runner switches faster than Watchdog collects, Watchdog may only ever fetch the recovered data. The faulty phase was active, but Watchdog never saw it. And a check that already holds before a switch, such as "nothing is open", can pass on the previous phase's data.
+
+So a test can pass or fail depending on timing, and a pass doesn't prove that the behavior it was written for happened. Retrying checks (section 5.1) doesn't fix this. It helps a check wait for a result, but it can't tell which phase the result came from.
+
+### 6.2 The idea: confirm collection before checking
+
+To fix this, the runner has to know that Watchdog fetched the current phase's data before it checks the result or moves on.
+
+Watchdog shouldn't change for this. It should keep collecting on its own schedule, with no hooks for tests. But feedsim sees every request Watchdog makes, so it can record which resources it has served for the current phase, and the runner can ask feedsim.
+
+That splits every step into two stages:
+
+1. Collection: did Watchdog fetch the data served by the current phase?
+2. Processing: did Watchdog process that data and produce the expected result?
+
+feedsim can answer the first question, because it served the data. It can't answer the second. A served response only proves that Watchdog received the data, not that it parsed or used it. The Investigation API stays the source of truth for processing.
+
+The runner moves to the next phase only after both stages succeed. The next sections explain the pieces this needs, each starting with the problem it solves.
+
+### 6.3 Activation IDs: which visit to a phase?
+
+To confirm collection for "the current phase", feedsim and the runner have to agree on what "current" means. A phase name isn't enough. The same phase can be activated more than once in a test, for example after a reset, and a confirmation from an earlier visit would look like a confirmation for the new one.
+
+So each activation gets a unique ID. The runner chooses it and sends it with the phase:
+
+```bash
+curl -X POST http://127.0.0.1:8090/_sim/scenarios/vehicle-anomalies/phase \
+  -d '{"phase": "faulty", "activation_id": "run-1-faulty"}'
+```
+
+feedsim tracks requests per activation and reports the activation ID with its status. The runner ignores status for any other activation.
+
+The ID is only a correlation ID. It isn't a security feature.
+
+### 6.4 Request tracking: what was served, and did it work?
+
+feedsim already counts requests per scenario (section 3.1), but those counts can't confirm collection. They aren't tied to a phase, they're taken before the response is written, and all OBA calls share one counter.
+
+Instead, for each activation, feedsim keeps the state of every resource Watchdog can request:
+
+- `pending`: not requested yet in this activation.
+- `served`: served the response the phase defines, fully written. An injected fault counts, because it's what the phase is meant to serve.
+- `failed`: requested, but feedsim couldn't serve what the phase defines, because of its own error or because the response couldn't be fully written. The status and error are kept, so a failure can be diagnosed.
+
+The OBA calls are tracked separately (`oba_current_time`, `oba_metrics`, `oba_vehicles`, `oba_metadata`), next to `vehicle_positions`, `trip_updates` and `static`.
+
+Not every phase needs every resource, so each phase lists the ones it needs in `requires`. A scenario can set it once for all its phases, and a phase can override it.
+
+`requires` is mandatory, and feedsim refuses to start without it. Every phase exists to be checked, and a check only means something once Watchdog has read the data the phase is about. That's true for healthy and recovered phases too: "nothing is open" and "it closed" depend on that read as much as "it opened" does. A default would be a guess that nobody notices going stale.
+
+A phase that breaks a resource on purpose requires that resource. In `feed-outage`, `vehicle-positions-500` is only useful once Watchdog has received the error, which is why an injected fault counts as served.
+
+Only resources Watchdog fetches on every collection can be required: vehicle positions and the OBA calls. Watchdog fetches the static feed only at startup and on refreshes, and doesn't fetch trip updates, so a phase that required them would never complete collection.
+
+For today's scenarios, `vehicle-anomalies` requires vehicle positions, `unmatched` requires `metrics.json`, `baseline` requires both, and each `feed-outage` phase requires the resource it breaks.
+
+There's one race to be careful of. A phase can change while a request is in flight, and the response could then be counted for the wrong activation. To prevent that, when a request arrives feedsim takes one snapshot of the active phase and activation ID, builds the response from it, and records the outcome against that same activation. A request that started before a switch counts for the old activation, never for the new one.
+
+### 6.5 Waiting for status
+
+The runner reads the status with `GET /_sim/scenarios/{name}/requests`. It returns the current activation, the required resources, whether they're all `served` (`complete`), and the state of each resource. If the runner asks about an activation that isn't current, feedsim answers `409` with the current one.
+
+Asking every second would download the same answer again and again. There are two ways to avoid that, and the implementation will pick the one that fits best:
+
+- Long polling: the runner sends the last state it saw and a wait time, and feedsim holds the request until the state changes or the time runs out. The runner hears about a change as soon as it happens.
+- ETag with conditional requests: the runner sends back the `ETag` it got, and feedsim answers `304 Not Modified` while nothing has changed. It's simple, standard HTTP, but the runner still asks on an interval, so it saves the response body rather than the requests.
+
+### 6.6 The proposed flow
+
+Put together, a step looks like this:
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant F as feedsim
+    participant W as Watchdog
+    participant A as Watchdog API
+
+    R->>F: Activate phase + activation_id
+    F->>F: Start tracking for this activation
+
+    W->>F: Fetch a required resource
+    F->>F: Snapshot phase and activation_id
+    F-->>W: Serve response
+    F->>F: Record outcome for that activation
+
+    R->>F: Wait for request status (activation_id)
+    F-->>R: Required resources served
+
+    loop Until expected outcome or timeout
+        R->>A: Check expected investigation state
+        A-->>R: Current investigation state
+    end
+
+    R->>F: Activate next phase + new activation_id
+```
+
+Compared with section 5.1, each step gains a collection wait before its checks.
+
+Failures change too. Today a failed check is recorded and the runner carries on, so one real failure is often followed by several that are only its side effects. In the proposed flow:
+
+- In the failed step, checks that use a value the failed check should have saved are skipped. The others still run.
+- The case stops after the failed step, and its later steps are reported as not run. Later steps depend on earlier ones, through saved values and because a recovered phase checks that the faulty phase's episodes closed.
+- Other cases keep running. Other scenarios run in parallel, and the next case on the same scenario starts from a reset.
+
+### 6.7 Timeouts: which stage failed?
+
+Today a check has one timeout, so a failure can't say whether Watchdog never fetched the data or fetched it and didn't produce the result. With two stages, each gets its own deadline:
+
+- A collection timeout means the required resources weren't all served in time. The failure lists each resource with its state.
+- A processing timeout means the resources were served, but the expected result didn't appear. It starts only once collection is complete.
+
+A slow machine shouldn't fail the suite, but slowness shouldn't be hidden either. When a check hits its processing timeout, the runner extends it once while the phase stays active. A check that passes only after the extension is reported as slow, not as an ordinary pass.
+
+### 6.8 Work items
+
+The work is split into sub-issues of [#506](https://github.com/OneBusAway/watchdog/issues/506): activation IDs ([#507](https://github.com/OneBusAway/watchdog/issues/507)), request tracking ([#508](https://github.com/OneBusAway/watchdog/issues/508)), the status endpoint ([#509](https://github.com/OneBusAway/watchdog/issues/509)), runner synchronization ([#499](https://github.com/OneBusAway/watchdog/issues/499)), and timeouts ([#500](https://github.com/OneBusAway/watchdog/issues/500)). When they land, this section moves into sections 3 to 5, and the note at the top goes away.
+
+## 7. Running the environment
 
 You need Docker and Go. From the root of the repository:
 
@@ -463,7 +595,7 @@ cd test/e2e && go test -tags=e2e -count=1 -v -run 'TestCases/vehicle-anomalies' 
 
 The name after `TestCases/` is the scenario. Add the case to pick one of several: `TestCases/unmatched/unmatched-stops`.
 
-### 6.1 Try it by hand
+### 7.1 Try it by hand
 
 This is the quickest way to understand the system.
 
@@ -477,7 +609,7 @@ curl -H 'Authorization: Bearer e2e-test-token' 'http://127.0.0.1:4100/v1/vehicle
 
 You should see three episodes. Switch to `recovered`, wait again, and they're gone from the open list.
 
-### 6.2 What the stack contains
+### 7.2 What the stack contains
 
 [`docker-compose.yml`](https://github.com/OneBusAway/watchdog/blob/main/test/e2e/docker-compose.yml) starts three services:
 
@@ -489,7 +621,7 @@ Both published ports are bound to localhost, so other machines can't reach them.
 
 Watchdog's health check is overridden to send a `GET`. The one in the image uses `wget --spider`, which sends `HEAD`, and `/v1/healthcheck` answers `HEAD` with `405` ([#469](https://github.com/OneBusAway/watchdog/issues/469)). Without the override, the container would never become healthy.
 
-### 6.3 When a check fails
+### 7.3 When a check fails
 
 1. Read its last response in `test/e2e/out/{case}/`.
 2. Look at the scenario with `GET /_sim/scenarios/{name}`. Is it in the phase you expect? Are the request counts going up?
@@ -498,7 +630,7 @@ Watchdog's health check is overridden to send a `GET`. The one in the image uses
 
 Don't be surprised by an empty API. Watchdog stores realtime data when an episode opens, changes or closes. An agency that has always been healthy has no vehicles, vehicle-position endpoints or responses to show.
 
-## 7. Adding or changing a test
+## 8. Adding or changing a test
 
 A good case starts healthy, introduces one clear problem, checks that the right episodes open and no others, follows the links to the evidence, restores healthy data, and checks the close reason.
 
@@ -518,7 +650,7 @@ Without both, Watchdog never fetches it. The [feedsim README](https://github.com
 
 Before you start on an issue, read the [issue assignment guidelines](https://github.com/OneBusAway/watchdog/wiki/Watchdog-Issue-Assignment-Guidelines).
 
-## 8. Coverage and limitations
+## 9. Coverage and limitations
 
 This section describes December 2026. The issues have the current state.
 
@@ -532,6 +664,10 @@ This section describes December 2026. The issues have the current state.
 The passing cases call 35 of the 41 Investigation API endpoints. The other six are the unmatched-trip endpoints. Calling an endpoint isn't the same as checking its behaviour fully, as the next list shows.
 
 ### Known limitations
+
+In the suite, tracked in [#506](https://github.com/OneBusAway/watchdog/issues/506):
+
+- The runner doesn't wait for Watchdog to fetch a phase before checking it or moving on, as section 6.1 explains. The rest of section 6 has the proposed fix.
 
 In the suite, tracked in [#496](https://github.com/OneBusAway/watchdog/issues/496):
 
