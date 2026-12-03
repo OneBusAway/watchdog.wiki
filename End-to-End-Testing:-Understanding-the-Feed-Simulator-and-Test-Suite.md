@@ -1,6 +1,6 @@
 This page explains Watchdog's end-to-end (E2E) test environment: what it is for, how its parts work together, how it is built, and how to add a test to it. It starts with the idea and gets more detailed as it goes, so it reads best from top to bottom. You need to know basic software development and HTTP, but nothing about this system.
 
-In a hurry? [Run the suite](#7-running-the-environment), [add a test](#8-adding-or-changing-a-test), or [see what is covered](#9-coverage-and-limitations).
+Jump to: [run the suite](#7-running-the-environment), [add a test](#8-adding-or-changing-a-test), or [see what is covered](#9-coverage-and-limitations).
 
 ## 1. The problem and the idea
 
@@ -125,7 +125,9 @@ The response is then built for that request. Vehicle positions, for example, tak
 
 Realtime timestamps are calculated from the current time on every request, so healthy data never becomes stale on its own.
 
-The static feed is different. Its service dates run from 30 days before today to a year after. Files in the zip carry a fixed modification time, and the zip is kept for the day, so the same scenario on the same day gives the same bytes ([`static.go`](https://github.com/OneBusAway/watchdog/blob/main/tools/feedsim/static.go)). Watchdog therefore doesn't see a new static version that isn't really new.
+The static feed is different. Its service dates run from 30 days before today to a year after. Files in the zip carry a fixed modification time, and the zip is kept for the UTC day, so the same scenario on the same day gives the same bytes ([`static.go`](https://github.com/OneBusAway/watchdog/blob/main/tools/feedsim/static.go)). Watchdog therefore doesn't see a new static version that isn't really new.
+
+The zip only stays the same within one UTC day, though. Its `feed_version` and its calendar dates are built from the current date, so a stack that keeps running serves a new static version at UTC midnight, and Watchdog records it as one.
 
 #### Fault injection
 
@@ -133,8 +135,8 @@ A phase can also break an endpoint, to act like an upstream that is failing rath
 
 - `status: 503` answers with that HTTP status.
 - `body: empty`, `truncated` or `garbage` answers `200` with a broken body.
-- `delay: 20s` waits before answering.
-- `header_timestamp_offset: -15m` shifts the GTFS Realtime header timestamp.
+- `delay: 3s` waits before answering. In this stack Watchdog cancels a collection after 10 seconds, twice the fetch interval, so a delay of 10 seconds or more acts as a timeout rather than a slow answer.
+- `header_timestamp_offset: -15m` shifts the GTFS Realtime header timestamp. Only the GTFS Realtime feeds have that header, so it does nothing on `oba` or `static`.
 
 An `oba` fault applies to every path under `/api/`. The [`feed-outage`](https://github.com/OneBusAway/watchdog/blob/main/tools/feedsim/scenarios/feed-outage.yaml) scenario uses several of these.
 
@@ -335,6 +337,8 @@ The IDs need a lookup because the case names a scenario, while the API uses IDs 
 
 A check retries every second for 30 seconds, unless it sets its own limit with `within`. A failed check doesn't end the case. The runner carries on and reports every failure at the end. Checks that use a value from the failed one usually fail too, so start with the first failure in the list.
 
+Setup failures are different. If feedsim refuses a reset or a phase change, or Watchdog's server and agency IDs can't be found within 60 seconds, the case stops at once, since nothing after it could run.
+
 The last response of every check is written to `test/e2e/out/{case}/`.
 
 ### 5.2 What the runner can and can't see
@@ -407,7 +411,7 @@ flowchart TD
 
 ### 5.6 Pending cases
 
-A case can be marked `pending`, with the issue that has to land before it can pass. It still runs. If a check fails, the case is reported as skipped. If every check passes, the suite fails, so that nobody forgets to remove the marker.
+A case can be marked `pending`, with the issue that must be fixed before it can pass. It still runs. If a check fails, the case is reported as skipped. If every check passes, the suite fails, so that nobody forgets to remove the marker.
 
 ### 5.7 A complete example: vehicle-anomalies
 
@@ -635,7 +639,7 @@ Watchdog's health check is overridden to send a `GET`. The one in the image uses
 3. Look for errors with `make e2e-logs`.
 4. Check for old data. Episodes are kept between runs until `make e2e-down`.
 
-Don't be surprised by an empty API. Watchdog stores realtime data when an episode opens, changes or closes. An agency that has always been healthy has no vehicles, vehicle-position endpoints or responses to show.
+An empty API can be correct. Watchdog stores realtime data when an episode opens, changes or closes. An agency that has always been healthy has no vehicles, vehicle-position endpoints or responses to show.
 
 ## 8. Adding or changing a test
 
@@ -659,7 +663,7 @@ Before you start on an issue, read the [issue assignment guidelines](https://git
 
 ## 9. Coverage and limitations
 
-This section describes December 2026. The issues have the current state.
+This section describes `main` at commit [88f22cf](https://github.com/OneBusAway/watchdog/commit/88f22cf), before the work in section 6 was merged. The issues have the current state.
 
 ### What is covered
 
