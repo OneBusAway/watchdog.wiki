@@ -1,6 +1,6 @@
 # Context
 
-> **Metric names updated on 24 November 2026.** Several metrics were renamed or replaced after this record was written, and the panels below use the current names: `oba_agencies_in_static_gtfs`, `oba_agencies_in_coverage_endpoint`, `oba_agencies_match` and `oba_agencies_with_coverage_count` became `oba_tracked_agencies_count` and `oba_tracked_agencies_info`; `oba_realtime_records_total` became `oba_realtime_records_count`; `oba_unmatched_stop_location` became `oba_unmatched_stop_info`. The [metrics guide](https://github.com/OneBusAway/watchdog/blob/main/docs/METRICS.md) lists every current metric.
+> **Panels updated on 7 December 2026.** The sections and panels below match the [dashboard on `main`](https://github.com/OneBusAway/watchdog/blob/main/grafana/dashboards/watchdog_metrics_dashboard.json). Since this record was written, 2.2 became Static Feed Health / Agency Mapping, 3.4 API ↔ GTFS-RT Consistency and 6.2 Unmatched Stop Locations were removed, and 5.3 Timestamp Validation and 5.4 Speed Discrepancy & Calculation Age were added. Several metrics were also renamed or replaced. The [metrics guide](https://github.com/OneBusAway/watchdog/blob/main/docs/METRICS.md) lists every current metric.
 
 Watchdog exposes metrics related to:
 
@@ -38,13 +38,12 @@ Dashboard
 │
 ├── Static GTFS Health
 │   ├── Feed Expiration
-│   └── Agency Consistency
+│   └── Static Feed Health / Agency Mapping
 │
 ├── Realtime Feed Health
 │   ├── Vehicle Volume
 │   ├── Feed Freshness
-│   ├── Update Throughput
-│   └── API ↔ GTFS-RT Consistency
+│   └── Update Throughput
 │
 ├── Matching Quality
 │   ├── Trip Matching
@@ -53,11 +52,12 @@ Dashboard
 │
 ├── Vehicle Anomalies
 │   ├── Speed Validation
-│   └── Spatial Validation
+│   ├── Spatial Validation
+│   ├── Timestamp Validation
+│   └── Speed Discrepancy & Calculation Age
 │
 └── Deep Diagnostics
-    ├── Unmatched Stop Clusters
-    └── Unmatched Stop Locations
+    └── Unmatched Stop Clusters
 ```
 
 # Terminology
@@ -133,18 +133,20 @@ Question answered:
 
 > “Are GTFS bundles approaching expiration?”
 
-#### 2.2 Agency Consistency
+#### 2.2 Static Feed Health / Agency Mapping
 
 Metrics:
 
-* `oba_tracked_agencies_count`
-* `oba_tracked_agencies_info`
+* `gtfs_static_feed_fetch_success`
+* `gtfs_static_feed_failure_since_timestamp_seconds`
+* `gtfs_static_feed_conservative_mode`
+* `gtfs_static_feed_failure_info`
+* `gtfs_static_feed_agency_mapping_info`
+* `gtfs_static_feed_agency_mapping_failure`
 
 Question answered:
 
-> “Which agencies does Watchdog's static GTFS cover?”
-
-Watchdog has no metric for whether the backend's agencies match its static GTFS. When they differ in server mode, it starts a static refresh instead.
+> “Which source feeds are healthy, retry-limited, and proven to map to which agencies?”
 
 ### Why This Section Exists
 
@@ -165,47 +167,43 @@ Answers:
 Metrics:
 
 * `realtime_vehicle_positions_count_gtfs_rt`
-* `vehicle_count_api`
+* `oba_agency_active_vehicles_count`
 * `gtfs_rt_tracked_vehicles_count`
+* `gtfs_rt_unattributed_vehicles_count`
+* `gtfs_rt_unattributed_vehicles_by_reason_count`
+* `gtfs_rt_unattributed_vehicle_potential_agency_associations_count`
+* `gtfs_schedule_available`
+* `gtfs_scheduled_service_active`
 
 Question answered:
 
-> “Is realtime coverage dropping?”
+> “Is zero realtime coverage expected, and why were vehicles not assigned?”
 
 #### 3.2 Feed Freshness
 
 Metrics:
 
-* `vehicle_position_report_interval_seconds`
-* `oba_time_since_last_update_seconds`
+* `gtfs_rt_feed_source_timestamp_seconds`
+* `gtfs_rt_feed_payload_last_changed_timestamp_seconds`
 
 Question answered:
 
-> “How stale is realtime data?”
+> “Is each successfully fetched source and payload fresh?”
 
 #### 3.3 Update Throughput
 
 Metrics:
 
-* `vehicle_report_total`
+* `gtfs_rt_vehicle_source_timestamp_advances_total`
+* `gtfs_rt_vehicle_state_changes_total`
 
 Question answered:
 
-> “Are realtime updates continuously flowing?”
-
-#### 3.4 API ↔ GTFS-RT Consistency
-
-Metrics:
-
-* `vehicle_count_match`
-
-Question answered:
-
-> “Does the API reflect GTFS-RT correctly?”
+> “Are source clocks and semantic vehicle states advancing?”
 
 ### Why This Section Exists
 
-Realtime health is the primary operational concern of the system. The metrics are separated into (coverage, freshness, throughput, consistency) because these represent different failure modes.
+Realtime health is the primary operational concern of the system. The metrics are separated into (coverage, freshness, throughput) because these represent different failure modes.
 
 
 # 4. Matching Quality
@@ -247,12 +245,12 @@ Question answered:
 
 Metrics:
 
-* `oba_tracked_agencies_count`
 * `oba_scheduled_trips_count`
+* `gtfs_static_agency_reported_by_oba`
 
 Question answered:
 
-> “What is the overall realtime coverage footprint?”
+> “What is the scheduled-trip footprint, and how many static agencies does OBA report?”
 
 ### Why This Section Exists
 
@@ -273,7 +271,6 @@ Answers:
 Metrics:
 
 * `gtfs_rt_vehicle_computed_speed`
-* `gtfs_rt_vehicle_speed_discrepancy_ratio`
 
 Question answered:
 
@@ -290,6 +287,27 @@ Question answered:
 
 > “Are vehicle coordinates geographically valid?”
 
+#### 5.3 Timestamp Validation
+
+Metrics:
+
+* `gtfs_rt_invalid_vehicle_timestamps`
+
+Question answered:
+
+> “Are vehicle timestamps valid (POSIX seconds, not milliseconds, extreme future skew, or non-positive)?”
+
+#### 5.4 Speed Discrepancy & Calculation Age
+
+Metrics:
+
+* `gtfs_rt_vehicle_speed_discrepancy_ratio`
+* `gtfs_rt_vehicle_speed_last_computed_timestamp_seconds`
+
+Question answered:
+
+> “How large are speed discrepancies, and how old is each calculation?”
+
 ### Why This Section Exists
 
 These metrics are diagnostic and anomaly-oriented. They are intentionally separated from core health indicators to reduce dashboard noise and cognitive load.
@@ -304,7 +322,7 @@ Answers:
 
 ### Panels
 
-#### 5.1 Unmatched Stop Clusters
+#### 6.1 Unmatched Stop Clusters (by station and S2 cell)
 
 Metrics:
 
@@ -313,16 +331,6 @@ Metrics:
 Question answered:
 
 > “Where are failures concentrated?”
-
-#### 5.2 Unmatched Stop Locations
-
-Metrics:
-
-* `oba_unmatched_stop_info`
-
-Question answered:
-
-> “Which exact stops are failing?”
 
 ### Why This Section Exists
 
@@ -351,7 +359,7 @@ If a suitable visualization is available (e.g., clustering, aggregation, or boun
 
 # Dashboard Interaction Model
 
-Most metrics are grouped by `server_id`.
+Most metrics are grouped by `server_url`, and the per-agency ones also by `agency_id`.
 
 To avoid noisy visualizations:
 
@@ -361,8 +369,7 @@ To avoid noisy visualizations:
 Example:
 
 ```text
-Server: [ All ▼ ]
-Agency: [ All ▼ ]
+Agency: [ All ▼ ]   Agency Name: [ All ▼ ]   Server URL: [ All ▼ ]
 ```
 
 This allows one reusable dashboard focused on per-server investigation, while also supporting aggregated global monitoring when needed.
