@@ -10,6 +10,7 @@ Welcome to the Watchdog wiki. Watchdog monitors OneBusAway servers and their GTF
 ## Design records
 
 - [ADR 0001: Durable Historical Investigation Storage](https://github.com/OneBusAway/watchdog/blob/main/docs/adr/0001-durable-historical-investigation-storage.md): why Watchdog keeps investigation history in PostgreSQL instead of Prometheus, what it stores, and the decisions behind it.
+- [DR (pending): Keeping Unmatched-Episode Writes While the Database Is Down](https://github.com/OneBusAway/watchdog/wiki/DR:-Keeping-Unmatched-Episode-Writes-While-the-Database-Is-Down): two ways to keep failed investigation history writes until the database is back, and the question that decides between them.
 
 ## Elsewhere
 
