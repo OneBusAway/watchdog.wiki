@@ -1,3 +1,5 @@
+> **Pending [#694](https://github.com/OneBusAway/watchdog/pull/694):** the parts of this guide marked "Pending #694" describe a pull request that isn't merged yet. Until then, `main` works as the unmarked text says.
+
 This guide is for contributors implementing Investigation API endpoints. It explains the shared foundation introduced in [PR #263](https://github.com/OneBusAway/watchdog/pull/263) for [issue #196](https://github.com/OneBusAway/watchdog/issues/196), why it exists, and how its different parts work together.
 
 If you haven't read [Watchdog Investigation History: What We're Building and How to Contribute](https://github.com/OneBusAway/watchdog/wiki/Watchdog-Investigation-History:-What-We're-Building-and-How-to-Contribute), start there.
@@ -106,7 +108,7 @@ A useful way to think about the relationship is:
 
 ```mermaid
 flowchart TD
-    subgraph REG["registerRoutes"]
+    subgraph REG["Route and loader registration"]
         R1["s.get registers the route"]
         R2["s.registerLoader registers the loader"]
     end
@@ -451,9 +453,18 @@ WATCHDOG_TEST_DATABASE_URL=postgres://watchdog:watchdog@localhost:5432/watchdog_
 
 ### Testing handlers
 
-Until [issue #197](https://github.com/OneBusAway/watchdog/issues/197) adds the token check, requests through the router are intentionally rejected with `401`.
+Use `newTestService(t)` and `doGet` to send requests through the router with the test token, so the test also covers the shared request checks.
 
-For now, call the handler directly in tests. After #197 is merged, `newTestService(t)` and `doGet` can be used to test through the router with the test token.
+### Shared rule tests
+
+**Pending #694.** The tests in `shared_rules_test.go` check the rules every endpoint shares, such as authentication, errors, caching, links, `include` and paging. They go through every route in `routes()`, so they also cover a new endpoint once it has two things:
+
+1. A case in `sharedRuleCases`: a valid URL, plus the `routeCase` fields that apply, such as whether the endpoint returns a list and what it accepts in `include`.
+2. Data for that URL to return. If `seedRuleFixture` doesn't have it yet, add the rows there.
+
+If the case is missing, the tests fail with a message that says what to add.
+
+These tests don't check that the data itself is correct. The endpoint's own tests still need to do that.
 
 ### Other useful testing helpers
 
@@ -467,7 +478,8 @@ Tests should cover both successful requests and the behavior of the shared rules
 
 Use this checklist to verify that the endpoint follows the foundation:
 
-- The route is registered with `s.get`.
+- The route is registered with `s.get`. Pending #694: add it to the list in `routes()` instead, which passes it to `s.get`.
+- Pending #694: the endpoint has a case in `sharedRuleCases`, and `seedRuleFixture` has data for it.
 - A loader is registered if other resources need to include this resource.
 - Every accepted query parameter is declared in `parseQuery`.
 - Invalid parameters are collected and returned together.
@@ -498,6 +510,7 @@ The following files contain the foundation's main components.
 | `internal/investigation/page.go` | Cursor pagination. |
 | `internal/investigation/include.go` | Resource loaders and include handling. |
 | `internal/investigation/problem.go` | Problem JSON error responses. |
+| `internal/investigation/shared_rules_test.go` | Tests for the rules every endpoint shares (Pending #694). |
 | `internal/db/dbtest/dbtest.go` | Database testing helpers. |
 
 Each file and function has comments explaining its responsibility. If this guide disagrees with the implementation, trust the code and let us know so the guide can be corrected.
